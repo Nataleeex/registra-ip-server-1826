@@ -121,6 +121,64 @@ app.get("/obras", (req, res) => {
     }
 });
 
+// Normalizar texto para comparar títulos y descripciones
+function obtenerPalabras(texto) {
+    return String(texto || "")
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^a-z0-9\s]/g, " ")
+        .split(/\s+/)
+        .filter(palabra => palabra.length > 2);
+}
+
+// Comparación educativa basada en palabras únicas compartidas.
+// Es una simulación educativa, no un algoritmo profesional de detección de plagio.
+function compararTextos(a, b) {
+    const palabrasA = new Set(obtenerPalabras(a));
+    const palabrasB = new Set(obtenerPalabras(b));
+    const totalUnicas = new Set([...palabrasA, ...palabrasB]).size;
+
+    if (totalUnicas === 0) return 0;
+
+    const compartidas = [...palabrasA].filter(palabra => palabrasB.has(palabra)).length;
+    return Math.round((compartidas / totalUnicas) * 100);
+}
+
+// Consultar las tres obras más similares a una obra específica
+app.get("/obras/:folio/similares", (req, res) => {
+    try {
+        const archivos = fs.readdirSync(carpetaObras);
+        const obras = archivos
+            .filter(archivo => archivo.endsWith(".json"))
+            .map(archivo => JSON.parse(fs.readFileSync(path.join(carpetaObras, archivo), "utf8")));
+
+        const obraOriginal = obras.find(obra => obra.folio === req.params.folio);
+
+        if (!obraOriginal) {
+            return res.status(404).json({ mensaje: "No se encontró la obra solicitada" });
+        }
+
+        const textoOriginal = `${obraOriginal.titulo || ""} ${obraOriginal.descripcion || ""}`;
+        const similares = obras
+            .filter(obra => obra.folio !== obraOriginal.folio)
+            .map(obra => ({
+                ...obra,
+                similitud: compararTextos(
+                    textoOriginal,
+                    `${obra.titulo || ""} ${obra.descripcion || ""}`
+                )
+            }))
+            .sort((a, b) => b.similitud - a.similitud)
+            .slice(0, 3);
+
+        res.json({ obraOriginal, similares });
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ mensaje: "Error al comparar las obras" });
+    }
+});
+
 // Iniciar servidor
 app.listen(PORT, () => {
     console.log(`Servidor ejecutándose en http://localhost:${PORT}`);
