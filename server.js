@@ -46,7 +46,7 @@ app.get("/", (req, res) => {
 // Registrar una obra
 app.post("/obras", upload.single("archivo"), (req, res) => {
     try {
-        const { folio, titulo, categoria, descripcion, autor } = req.body;
+        const { folio, titulo, categoria, descripcion, autor, correoAutor } = req.body;
 
         // Comprobar que se recibió el archivo
         if (!req.file) {
@@ -71,6 +71,7 @@ app.post("/obras", upload.single("archivo"), (req, res) => {
             categoria,
             descripcion,
             autor,
+            correoAutor: correoAutor || "",
             archivo: req.file.filename,
             fechaRegistro: new Date().toISOString()
         };
@@ -176,6 +177,12 @@ app.get("/obras/:folio/similares", (req, res) => {
             .sort((a, b) => b.similitud - a.similitud)
             .slice(0, 3);
 
+        if (obraOriginal.correoAutor) {
+            similares.filter(obra => obra.similitud > 70).forEach(obra => {
+                crearNotificacion(obraOriginal.correoAutor, "coincidencia", "Coincidencia detectada", "La obra " + obraOriginal.titulo + " presenta " + obra.similitud + "% de similitud con " + obra.titulo + ".", "");
+            });
+        }
+
         res.json({ obraOriginal, similares });
     } catch (error) {
         console.error(error);
@@ -206,8 +213,11 @@ function leerNotificaciones() {
 
 function crearNotificacion(correo, tipo, titulo, mensaje, folioCaso) {
     if (!correo) return;
+    const existentes = leerNotificaciones();
+    const clave = tipo + "|" + mensaje;
+    if (existentes.some(item => item.correo === correo && item.clave === clave)) return;
     const id = "NOTIF-" + Date.now() + "-" + Math.random().toString(36).slice(2, 7);
-    const notificacion = { id, correo, tipo, titulo, mensaje, folioCaso: folioCaso || "", leida: false, fecha: new Date().toISOString() };
+    const notificacion = { id, correo, tipo, titulo, mensaje, folioCaso: folioCaso || "", clave, leida: false, fecha: new Date().toISOString() };
     fs.writeFileSync(path.join(carpetaNotificaciones, id + ".json"), JSON.stringify(notificacion, null, 2));
 }
 
