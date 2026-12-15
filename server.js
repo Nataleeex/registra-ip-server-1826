@@ -16,9 +16,11 @@ app.use(express.json());
 // Crear carpetas si no existen
 const carpetaUploads = path.join(__dirname, "uploads");
 const carpetaObras = path.join(__dirname, "data", "obras");
+const carpetaCasos = path.join(__dirname, "data", "casos");
 
 fs.mkdirSync(carpetaUploads, { recursive: true });
 fs.mkdirSync(carpetaObras, { recursive: true });
+fs.mkdirSync(carpetaCasos, { recursive: true });
 
 // Configurar almacenamiento de archivos con Multer
 const almacenamiento = multer.diskStorage({
@@ -176,6 +178,141 @@ app.get("/obras/:folio/similares", (req, res) => {
     } catch (error) {
         console.error(error);
         res.status(500).json({ mensaje: "Error al comparar las obras" });
+    }
+});
+
+
+
+// ===============================
+// PRÁCTICA 7: EXPEDIENTES DE CASOS
+// ===============================
+
+const estadosCaso = ["Reportado", "En revisión", "Resuelto"];
+
+function leerCasos() {
+    return fs.readdirSync(carpetaCasos)
+        .filter(archivo => archivo.endsWith(".json"))
+        .map(archivo => JSON.parse(
+            fs.readFileSync(path.join(carpetaCasos, archivo), "utf8")
+        ));
+}
+
+// Consultar todos los casos registrados
+app.get("/casos", (req, res) => {
+    try {
+        const casos = leerCasos().sort(
+            (a, b) => new Date(b.fechaReporte) - new Date(a.fechaReporte)
+        );
+        res.json(casos);
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ mensaje: "Error al consultar los casos" });
+    }
+});
+
+// Crear un expediente nuevo
+app.post("/casos", (req, res) => {
+    try {
+        const { folioObraOriginal, folioObraSospechosa, porcentajeSimilitud } = req.body;
+
+        if (!folioObraOriginal || !folioObraSospechosa ||
+            porcentajeSimilitud === undefined || porcentajeSimilitud === null) {
+            return res.status(400).json({
+                mensaje: "Debes proporcionar los folios de ambas obras y el porcentaje de similitud"
+            });
+        }
+
+        if (folioObraOriginal === folioObraSospechosa) {
+            return res.status(400).json({
+                mensaje: "La obra original y la sospechosa deben ser diferentes"
+            });
+        }
+
+        const porcentaje = Number(porcentajeSimilitud);
+        if (!Number.isFinite(porcentaje) || porcentaje < 0 || porcentaje > 100) {
+            return res.status(400).json({ mensaje: "El porcentaje debe estar entre 0 y 100" });
+        }
+
+        const obrasRegistradas = fs.readdirSync(carpetaObras)
+            .filter(archivo => archivo.endsWith(".json"))
+            .map(archivo => JSON.parse(
+                fs.readFileSync(path.join(carpetaObras, archivo), "utf8")
+            ));
+        const foliosObras = new Set(obrasRegistradas.map(obra => obra.folio));
+
+        if (!foliosObras.has(folioObraOriginal) || !foliosObras.has(folioObraSospechosa)) {
+            return res.status(404).json({ mensaje: "No se encontraron ambas obras registradas" });
+        }
+
+        const casos = leerCasos();
+        const siguienteNumero = casos.reduce((mayor, caso) => {
+            const coincidencia = String(caso.folio || "").match(/^CASO-1826-(\\d+)$/);
+            return coincidencia ? Math.max(mayor, Number(coincidencia[1])) : mayor;
+        }, 0) + 1;
+        const folio = `CASO-1826-${String(siguienteNumero).padStart(3, "0")}`;
+
+        const fechaActual = new Date().toISOString();
+        const caso = {
+            folio,
+            folioObraOriginal,
+            folioObraSospechosa,
+            porcentajeSimilitud: porcentaje,
+            estado: "Reportado",
+            fechaReporte: fechaActual,
+            fechaEstado: fechaActual
+        };
+
+        fs.writeFileSync(
+            path.join(carpetaCasos, `${folio}.json`),
+            JSON.stringify(caso, null, 2)
+        );
+
+        res.status(201).json({
+            mensaje: "Caso reportado correctamente",
+            caso
+        });
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ mensaje: "Error al crear el caso" });
+    }
+});
+
+// Cambiar el estado únicamente al siguiente paso permitido
+app.patch("/casos/:folio/estado", (req, res) => {
+    try {
+        const { estado } = req.body;
+        const rutaCaso = path.join(carpetaCasos, `${req.params.folio}.json`);
+
+        if (!fs.existsSync(rutaCaso)) {
+            return res.status(404).json({ mensaje: "No se encontró el caso solicitado" });
+        }
+
+        if (!estadosCaso.includes(estado)) {
+            return res.status(400).json({ mensaje: "El estado indicado no es válido" });
+        }
+
+        const caso = JSON.parse(fs.readFileSync(rutaCaso, "utf8"));
+        const indiceActual = estadosCaso.indexOf(caso.estado);
+        const indiceNuevo = estadosCaso.indexOf(estado);
+
+        if (indiceNuevo !== indiceActual + 1) {
+            return res.status(400).json({
+                mensaje: "Transición inválida. Los casos deben avanzar de Reportado a En revisión y después a Resuelto."
+            });
+        }
+
+        caso.estado = estado;
+        caso.fechaEstado = new Date().toISOString();
+
+        fs.writeFileSync(rutaCaso, JSON.stringify(caso, null, 2));
+
+        res.json({
+            mensaje: "Estado del caso actualizado correctamente",
+            caso
+        });
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ mensaje: "Error al actualizar el estado del caso" });
     }
 });
 
