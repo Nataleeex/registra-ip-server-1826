@@ -17,10 +17,12 @@ app.use(express.json());
 const carpetaUploads = path.join(__dirname, "uploads");
 const carpetaObras = path.join(__dirname, "data", "obras");
 const carpetaCasos = path.join(__dirname, "data", "casos");
+const carpetaNotificaciones = path.join(__dirname, "data", "notificaciones");
 
 fs.mkdirSync(carpetaUploads, { recursive: true });
 fs.mkdirSync(carpetaObras, { recursive: true });
 fs.mkdirSync(carpetaCasos, { recursive: true });
+fs.mkdirSync(carpetaNotificaciones, { recursive: true });
 
 // Configurar almacenamiento de archivos con Multer
 const almacenamiento = multer.diskStorage({
@@ -197,6 +199,40 @@ function leerCasos() {
         ));
 }
 
+// Centro de notificaciones
+function leerNotificaciones() {
+    return fs.readdirSync(carpetaNotificaciones).filter(nombre => nombre.endsWith(".json")).map(nombre => JSON.parse(fs.readFileSync(path.join(carpetaNotificaciones, nombre), "utf8")));
+}
+
+function crearNotificacion(correo, tipo, titulo, mensaje, folioCaso) {
+    if (!correo) return;
+    const id = "NOTIF-" + Date.now() + "-" + Math.random().toString(36).slice(2, 7);
+    const notificacion = { id, correo, tipo, titulo, mensaje, folioCaso: folioCaso || "", leida: false, fecha: new Date().toISOString() };
+    fs.writeFileSync(path.join(carpetaNotificaciones, id + ".json"), JSON.stringify(notificacion, null, 2));
+}
+
+app.get("/notificaciones", (req, res) => {
+    try {
+        const correo = String(req.query.correo || "").trim().toLowerCase();
+        if (!correo) return res.status(400).json({ mensaje: "Debes indicar el correo del usuario." });
+        const lista = leerNotificaciones().filter(n => String(n.correo).toLowerCase() === correo).sort((a, b) => new Date(b.fecha) - new Date(a.fecha));
+        res.json(lista);
+    } catch (error) { console.error(error); res.status(500).json({ mensaje: "Error al consultar las notificaciones." }); }
+});
+
+app.patch("/notificaciones/:id/leida", (req, res) => {
+    try {
+        const ruta = path.join(carpetaNotificaciones, path.basename(req.params.id) + ".json");
+        if (!fs.existsSync(ruta)) return res.status(404).json({ mensaje: "No se encontró la notificación." });
+        const item = JSON.parse(fs.readFileSync(ruta, "utf8"));
+        const correo = String(req.body.correo || "").trim().toLowerCase();
+        if (!correo || String(item.correo).toLowerCase() !== correo) return res.status(403).json({ mensaje: "No tienes permiso para modificar esta notificación." });
+        item.leida = true;
+        fs.writeFileSync(ruta, JSON.stringify(item, null, 2));
+        res.json({ mensaje: "Notificación marcada como leída.", notificacion: item });
+    } catch (error) { console.error(error); res.status(500).json({ mensaje: "Error al actualizar la notificación." }); }
+});
+
 // Consultar todos los casos registrados
 app.get("/casos", (req, res) => {
     try {
@@ -213,7 +249,7 @@ app.get("/casos", (req, res) => {
 // Crear un expediente nuevo
 app.post("/casos", (req, res) => {
     try {
-        const { folioObraOriginal, folioObraSospechosa, porcentajeSimilitud } = req.body;
+        const { folioObraOriginal, folioObraSospechosa, porcentajeSimilitud, correoUsuario, nombreUsuario } = req.body;
 
         if (!folioObraOriginal || !folioObraSospechosa ||
             porcentajeSimilitud === undefined || porcentajeSimilitud === null) {
@@ -259,13 +295,17 @@ app.post("/casos", (req, res) => {
             porcentajeSimilitud: porcentaje,
             estado: "Reportado",
             fechaReporte: fechaActual,
-            fechaEstado: fechaActual
+            fechaEstado: fechaActual,
+            correoCreador: correoUsuario || "",
+            nombreCreador: nombreUsuario || ""
         };
 
         fs.writeFileSync(
             path.join(carpetaCasos, `${folio}.json`),
             JSON.stringify(caso, null, 2)
         );
+
+        if (porcentaje > 70) crearNotificacion(correoUsuario, "coincidencia", "Coincidencia detectada", "Se detectó una similitud de " + porcentaje + "% entre " + folioObraOriginal + " y " + folioObraSospechosa + ".", folio);
 
         res.status(201).json({
             mensaje: "Caso reportado correctamente",
@@ -281,6 +321,8 @@ app.post("/casos", (req, res) => {
 app.patch("/casos/:folio/estado", (req, res) => {
     try {
         const { estado } = req.body;
+        const rol = String(req.headers["x-rol"] || "").toLowerCase();
+        if (rol !== "moderador" && rol !== "administrador") return res.status(403).json({ mensaje: "Acceso denegado: solo Moderadores o Administradores pueden cambiar el estado de los casos." });
         const rutaCaso = path.join(carpetaCasos, `${req.params.folio}.json`);
 
         if (!fs.existsSync(rutaCaso)) {
@@ -301,10 +343,12 @@ app.patch("/casos/:folio/estado", (req, res) => {
             });
         }
 
+        const estadoAnterior = caso.estado;
         caso.estado = estado;
         caso.fechaEstado = new Date().toISOString();
 
         fs.writeFileSync(rutaCaso, JSON.stringify(caso, null, 2));
+        crearNotificacion(caso.correoCreador, "estado", "Actualización de expediente", "El caso " + caso.folio + " cambió de " + estadoAnterior + " a " + estado + ".", caso.folio);
 
         res.json({
             mensaje: "Estado del caso actualizado correctamente",
