@@ -246,7 +246,7 @@ app.post("/casos", (req, res) => {
 
         const casos = leerCasos();
         const siguienteNumero = casos.reduce((mayor, caso) => {
-            const coincidencia = String(caso.folio || "").match(/^CASO-1826-(\\d+)$/);
+            const coincidencia = String(caso.folio || "").match(/^CASO-1826-(\d+)$/);
             return coincidencia ? Math.max(mayor, Number(coincidencia[1])) : mayor;
         }, 0) + 1;
         const folio = `CASO-1826-${String(siguienteNumero).padStart(3, "0")}`;
